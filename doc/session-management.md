@@ -1,147 +1,147 @@
-# Session Management
+# 工作階段管理
 
-## Overview
+## 概述
 
-Session management handles the lifecycle of Copilot SDK sessions: creation, resumption, message delivery, error recovery, and event-driven response collection.
+工作階段管理負責處理 Copilot SDK 工作階段的生命週期：建立、恢復、訊息傳遞、錯誤恢復與事件驅動的回應收集。
 
-## Components
+## 元件
 
 ### ResponseWaiter
 
-An event-driven mechanism that waits for the session to become idle and collects the last assistant message. Unlike `send_and_wait()`, it has **no timeout** — it waits as long as needed.
+事件驅動的機制，等待工作階段進入閒置狀態並收集最後一則助手訊息。與 `send_and_wait()` 不同，它**沒有逾時限制** — 會等待直到完成。
 
 ```python
 class ResponseWaiter:
     def handle_event(self, event):
-        # Captures ASSISTANT_MESSAGE, signals on SESSION_IDLE
-        # Raises on SESSION_ERROR
+        # 擷取 ASSISTANT_MESSAGE，在 SESSION_IDLE 時發訊號
+        # 在 SESSION_ERROR 時拋出例外
 
     async def wait(self):
-        # Blocks until SESSION_IDLE, returns the captured response
+        # 阻塞直到 SESSION_IDLE，回傳擷取的回應
 
     def reset(self):
-        # Clears state for the next send-wait cycle
+        # 清除狀態以進行下一次發送-等待循環
 ```
 
-**Why not use `send_and_wait()`?**
-- `send_and_wait()` has a default 60-second timeout
-- Complex tool executions (file operations, command runs) can take much longer
-- The event-driven approach is more flexible and doesn't lose responses
+**為什麼不使用 `send_and_wait()`？**
+- `send_and_wait()` 有預設 60 秒的逾時限制
+- 複雜的工具執行（檔案操作、指令執行）可能需要更長時間
+- 事件驅動的方式更靈活且不會遺失回應
 
-### Session Creation
+### 工作階段建立
 
 ```python
 async def create_new_session(client, waiter, session_id=None, tracer=None, system_message=None):
 ```
 
-- Generates a UUID-based `session_id` if not provided
-- Applies `SESSION_CONFIG` (model, permissions, skills, infinite sessions, sandbox hooks)
-- Registers the waiter and optional tracer as event handlers
+- 若未提供則產生基於 UUID 的 `session_id`
+- 套用 `SESSION_CONFIG`（模型、權限、技能、無限工作階段、沙箱攔截鉤子）
+- 註冊 waiter 和可選的 tracer 作為事件處理器
 
-### Session Resumption
+### 工作階段恢復
 
 ```python
 async def resume_or_create_session(client, session_id, waiter, tracer=None, system_message=None):
 ```
 
-- Attempts to resume an existing session by ID
-- On failure, falls back to creating a new session
-- Preserves conversation history when resume succeeds
+- 嘗試透過 ID 恢復現有工作階段
+- 失敗時退回建立新的工作階段
+- 恢復成功時保留對話歷史
 
-### Send with Retry
+### 帶重試的發送
 
 ```python
 async def send_with_retry(client, session, session_id, prompt, waiter, tracer=None):
 ```
 
-The core message delivery function with automatic recovery:
+具備自動恢復功能的核心訊息傳遞函式：
 
 ```
 send(prompt)
     │
-    ├── Success → return (session, session_id, response)
+    ├── 成功 → 回傳 (session, session_id, response)
     │
-    └── Failure
+    └── 失敗
          │
-         ├── Session lost? → resume_or_create_session() → retry
+         ├── 工作階段遺失？ → resume_or_create_session() → 重試
          │
-         ├── Other error, attempts < MAX_RETRIES → sleep(RETRY_DELAY) → retry
+         ├── 其他錯誤，嘗試次數 < MAX_RETRIES → sleep(RETRY_DELAY) → 重試
          │
-         └── MAX_RETRIES reached → return (session, session_id, None)
+         └── 達到 MAX_RETRIES → 回傳 (session, session_id, None)
 ```
 
-**Retry parameters:**
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `MAX_RETRIES` | `10` | Maximum retry attempts |
-| `RETRY_DELAY` | `2` | Seconds between retries |
+**重試參數：**
+| 參數 | 預設值 | 說明 |
+|------|--------|------|
+| `MAX_RETRIES` | `10` | 最大重試次數 |
+| `RETRY_DELAY` | `2` | 重試間隔秒數 |
 
-### Session Loss Detection
+### 工作階段遺失偵測
 
 ```python
 def is_session_lost(error: Exception) -> bool:
 ```
 
-Detects "session not found" or "session expired" errors, triggering automatic session recovery.
+偵測「工作階段未找到」或「工作階段已過期」錯誤，觸發自動工作階段恢復。
 
-## Event Flow
+## 事件流
 
-For a single user message, the event sequence is:
+對於單則使用者訊息，事件序列如下：
 
 ```
 session.send(prompt)
     │
     ▼
-USER_MESSAGE              → Trace created
-ASSISTANT_TURN_START      → Turn span opened
-ASSISTANT_USAGE           → Token/cost buffered
-TOOL_EXECUTION_START      → Tool span opened (if tools used)
-TOOL_EXECUTION_COMPLETE   → Tool span closed
-ASSISTANT_USAGE           → Token/cost buffered (after tool)
-ASSISTANT_MESSAGE         → Response captured by ResponseWaiter
-ASSISTANT_TURN_END        → Turn span closed
-SESSION_IDLE              → ResponseWaiter signals completion
+USER_MESSAGE              → 建立追蹤
+ASSISTANT_TURN_START      → 開啟輪次跨度
+ASSISTANT_USAGE           → 緩衝 Token/成本
+TOOL_EXECUTION_START      → 開啟工具跨度（若使用工具）
+TOOL_EXECUTION_COMPLETE   → 關閉工具跨度
+ASSISTANT_USAGE           → 緩衝 Token/成本（工具後）
+ASSISTANT_MESSAGE         → ResponseWaiter 擷取回應
+ASSISTANT_TURN_END        → 關閉輪次跨度
+SESSION_IDLE              → ResponseWaiter 發出完成訊號
 ```
 
-Multiple turns may occur if the model uses tools and then generates a follow-up response.
+若模型使用工具後又產生後續回應，可能會出現多個輪次。
 
-## Session Configuration
+## 工作階段設定
 
-The `SESSION_CONFIG` dictionary (from `config.py`) includes:
+`SESSION_CONFIG` 字典（來自 `config.py`）包含：
 
 ```python
 SESSION_CONFIG = {
-    "model": "claude-sonnet-4.6",           # AI model
-    "on_permission_request": approve_all,    # Auto-approve all tool use
-    "skill_directories": ["./.claude/skills"],  # Skill discovery paths
+    "model": "claude-sonnet-4.6",           # AI 模型
+    "on_permission_request": approve_all,    # 自動核准所有工具使用
+    "skill_directories": ["./.claude/skills"],  # 技能探索路徑
     "infinite_sessions": {
         "enabled": True,
-        "background_compaction_threshold": 0.70,  # Start compacting at 70%
-        "buffer_exhaustion_threshold": 0.80,      # Hard limit at 80%
+        "background_compaction_threshold": 0.70,  # 70% 時開始壓縮
+        "buffer_exhaustion_threshold": 0.80,      # 80% 時為硬性限制
     },
-    # When SANDBOX_ENABLED:
+    # 當 SANDBOX_ENABLED 時：
     "working_directory": SANDBOX_DIR,
     "hooks": {"on_pre_tool_use": pre_tool_hook},
 }
 ```
 
-### Infinite Sessions
+### 無限工作階段
 
-When enabled, the Copilot SDK automatically manages context window limits:
+啟用時，Copilot SDK 會自動管理上下文視窗限制：
 
-- At **70% usage** (background compaction threshold): begins compacting older messages in the background
-- At **80% usage** (buffer exhaustion threshold): forces compaction before accepting new messages
+- 達到 **70% 使用量**（背景壓縮閾值）時：在背景開始壓縮較舊的訊息
+- 達到 **80% 使用量**（緩衝區耗盡閾值）時：在接受新訊息前強制壓縮
 
-This allows arbitrarily long conversations without manual context management.
+這允許進行任意長度的對話，無需手動管理上下文。
 
-## Multiple Sessions
+## 多工作階段
 
-copilot-clam runs multiple sessions concurrently:
+copilot-clam 同時執行多個工作階段：
 
-| Session | Purpose | Model |
-|---------|---------|-------|
-| Interactive | Main conversation with user | Strong model (configurable) |
-| Heartbeat | Background task execution | Same as interactive |
-| Memory summary | Conversation summarization | Lightweight model (configurable) |
+| 工作階段 | 用途 | 模型 |
+|----------|------|------|
+| 互動式 | 與使用者的主對話 | 強力模型（可設定） |
+| 心跳 | 背景任務執行 | 與互動式相同 |
+| 記憶摘要 | 對話摘要 | 輕量模型（可設定） |
 
-Each session has its own `ResponseWaiter` and optional `LangfuseTracer`, operating independently.
+每個工作階段擁有自己的 `ResponseWaiter` 和可選的 `LangfuseTracer`，各自獨立運作。

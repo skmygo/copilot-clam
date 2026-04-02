@@ -1,73 +1,73 @@
-# Memory System
+# 記憶系統
 
-## Overview
+## 概述
 
-The memory system enables cross-session context continuation. When a conversation ends, key information is summarized into a structured format and stored. On the next session start, relevant memories are loaded into the system message, allowing the AI to resume naturally.
+記憶系統實現跨工作階段的上下文延續。當對話結束時，關鍵資訊會被摘要為結構化格式並儲存。下次啟動工作階段時，相關記憶會載入至系統訊息中，讓 AI 能自然地延續。
 
-## Design Inspiration
+## 設計靈感
 
-The design is inspired by [Claude Code's compact prompt](https://github.com/hangsman/claude-code-source/blob/main/src/services/compact/prompt.ts), simplified from 9 sections to 4 for task-oriented agents.
+設計靈感來自 [Claude Code 的精簡提示詞](https://github.com/hangsman/claude-code-source/blob/main/src/services/compact/prompt.ts)，從 9 個區段簡化為 4 個，適用於任務導向的代理。
 
-## Compact Prompt Design
+## 精簡提示詞設計
 
-### Two-Phase Output
+### 兩階段輸出
 
-The AI produces output in two phases:
+AI 以兩個階段產生輸出：
 
 ```
-<analysis>                        ← Scratch pad: AI organizes thoughts (NOT stored)
-User asked about FastAPI...
-422 error was due to missing response_model...
+<analysis>                        ← 草稿區：AI 整理思緒（不會儲存）
+使用者詢問了 FastAPI...
+422 錯誤是因為缺少 response_model...
 </analysis>
 
-<summary>                         ← Formal summary: structured sections (stored)
-1. What was accomplished: ...
-2. Key facts: ...
-3. Errors and fixes: ...
-4. Next step: ...
+<summary>                         ← 正式摘要：結構化區段（會儲存）
+1. 完成了什麼：...
+2. 關鍵事實：...
+3. 錯誤與修復：...
+4. 下一步：...
 </summary>
 ```
 
-**Why two phases?**
-- `<analysis>` is a "draft pad" — lets the AI think freely, improving summary quality, but is **not stored**
-- `<summary>` is the "formal report" — structured, stored in memory
-- Similar to Claude's extended thinking: think first, answer second
+**為什麼要兩個階段？**
+- `<analysis>` 是「草稿區」— 讓 AI 自由思考，提升摘要品質，但**不會儲存**
+- `<summary>` 是「正式報告」— 結構化的內容，儲存至記憶中
+- 類似 Claude 的延伸思考：先思考，再回答
 
-### 4-Section Structure
+### 4 區段結構
 
-| # | Section | Purpose |
-|---|---------|---------|
-| 1 | What was accomplished | What the user asked for and what was done |
-| 2 | Key facts | Technologies, file names, decisions, important details |
-| 3 | Errors and fixes | Errors encountered and how they were resolved |
-| 4 | Next step | A helpful follow-up suggestion |
+| # | 區段 | 用途 |
+|---|------|------|
+| 1 | 完成了什麼 | 使用者要求了什麼以及完成了什麼 |
+| 2 | 關鍵事實 | 技術、檔案名稱、決策、重要細節 |
+| 3 | 錯誤與修復 | 遇到的錯誤及其解決方式 |
+| 4 | 下一步 | 有用的後續建議 |
 
-**Why 4 sections instead of Claude Code's 9?**
+**為什麼是 4 個區段而非 Claude Code 的 9 個？**
 
-Claude Code needs 9 sections because it's a full IDE assistant tracking every user message, file operation, and debug attempt. A task-oriented agent only needs: what happened, what matters, what broke, and what's next.
+Claude Code 需要 9 個區段，因為它是一個完整的 IDE 助手，需要追蹤每則使用者訊息、檔案操作和除錯嘗試。任務導向的代理只需要：發生了什麼、什麼重要、什麼出錯了、以及接下來該做什麼。
 
 ### NO_TOOLS_PREAMBLE
 
 ```
-Respond with TEXT ONLY. Do NOT call any tools.
+僅以純文字回應。不要呼叫任何工具。
 ```
 
-This prefix prevents the model from attempting tool calls during summarization. In Claude Code, this is critical because compact requests inherit the parent session's full tool set. In copilot-clam, the summarization runs in a separate session, but the preamble is kept as a best practice.
+此前綴防止模型在摘要過程中嘗試呼叫工具。在 Claude Code 中，這點至關重要，因為精簡請求會繼承父工作階段的完整工具集。在 copilot-clam 中，摘要在獨立工作階段中執行，但作為最佳實踐仍保留此前綴。
 
-## Summarization Pipeline
+## 摘要管線
 
 ```
-Main conversation (strong model)      Summary session (lightweight model)
+主對話（強力模型）                   摘要工作階段（輕量模型）
 ┌──────────────────────┐
-│ Turn 1: User + AI    │
-│ Turn 2: User + AI    │  Collect conversation_log
-│ Turn 3: User + AI    │──────────────┐
+│ 第 1 輪：使用者 + AI  │
+│ 第 2 輪：使用者 + AI  │  收集 conversation_log
+│ 第 3 輪：使用者 + AI  │──────────────┐
 └──────────────────────┘              │
                                       ▼
                               ┌──────────────────┐
                               │ gpt-5.4-mini     │
-                              │ send() non-block  │
-                              │ Event listener    │
+                              │ send() 非阻塞    │
+                              │ 事件監聽器        │
                               └──────┬───────────┘
                                      │
                                      ▼
@@ -77,18 +77,18 @@ Main conversation (strong model)      Summary session (lightweight model)
                               add_memory_entry()
                                      │
                                      ▼
-                              memory.json (atomic write)
+                              memory.json（原子寫入）
 ```
 
-### Why a Separate Session?
+### 為什麼使用獨立工作階段？
 
-1. **Cost** — Main conversation uses a strong model; summarization doesn't need that
-2. **Timeout risk** — Summarization reviews the entire conversation and could exceed timeouts
-3. **Non-blocking** — Uses `send()` + event listener instead of `send_and_wait()`
+1. **成本** — 主對話使用強力模型；摘要不需要
+2. **逾時風險** — 摘要需要檢閱整段對話，可能超過逾時限制
+3. **非阻塞** — 使用 `send()` + 事件監聽器取代 `send_and_wait()`
 
-## Memory Storage
+## 記憶儲存
 
-### Format
+### 格式
 
 ```json
 {
@@ -96,7 +96,7 @@ Main conversation (strong model)      Summary session (lightweight model)
   "entries": [
     {
       "id": "uuid",
-      "summary": "Summary:\n1. What was accomplished: ...\n2. Key facts: ...",
+      "summary": "摘要：\n1. 完成了什麼：...\n2. 關鍵事實：...",
       "source": "interactive",
       "created_at": "2025-04-01T10:00:00+00:00"
     }
@@ -105,87 +105,87 @@ Main conversation (strong model)      Summary session (lightweight model)
 }
 ```
 
-### Fields
+### 欄位
 
-| Field | Description |
-|-------|-------------|
-| `id` | UUID for each entry |
-| `summary` | Formatted summary text (after `format_compact_summary()`) |
-| `source` | Origin: `"interactive"`, `"heartbeat"`, or `"legacy"` |
-| `created_at` | ISO 8601 timestamp |
+| 欄位 | 說明 |
+|------|------|
+| `id` | 每筆條目的 UUID |
+| `summary` | 格式化後的摘要文字（經 `format_compact_summary()` 處理） |
+| `source` | 來源：`"interactive"`、`"heartbeat"` 或 `"legacy"` |
+| `created_at` | ISO 8601 時間戳記 |
 
-### FIFO Rotation
+### FIFO 輪替
 
-When entries exceed `MEMORY_MAX_ENTRIES` (default: 50), the oldest entries are removed:
+當條目超過 `MEMORY_MAX_ENTRIES`（預設：50）時，移除最舊的條目：
 
 ```
-[entry_1, entry_2, ..., entry_49, entry_50]  ← at max
+[entry_1, entry_2, ..., entry_49, entry_50]  ← 已達上限
                                         + new_entry
-[entry_2, entry_3, ..., entry_50, new_entry] ← oldest removed
+[entry_2, entry_3, ..., entry_50, new_entry] ← 最舊的被移除
 ```
 
-### Atomic Writes
+### 原子寫入
 
-Writes use a tmp-then-rename pattern to prevent corruption:
+寫入使用暫存檔再重新命名的模式以防止損毀：
 
 ```python
 tmp = memory.json.tmp
 write(tmp)
-rename(tmp → memory.json)  # atomic on most filesystems
+rename(tmp → memory.json)  # 在大多數檔案系統上為原子操作
 ```
 
-## Memory Loading
+## 記憶載入
 
-### Priority-Based Selection
+### 優先順序選擇
 
-When building the system message, memories are selected with priority:
+建構系統訊息時，記憶依優先順序選擇：
 
-1. **Same-source entries first** — If loading for an `interactive` session, prioritize interactive memories
-2. **Fill remaining slots** — Use other sources (e.g., heartbeat) to reach `MEMORY_FETCH_RECENT` count
-3. **Sort by time** — Final selection sorted chronologically
+1. **同來源條目優先** — 若為 `interactive` 工作階段載入，優先選擇互動式記憶
+2. **填滿剩餘名額** — 使用其他來源（如心跳）來達到 `MEMORY_FETCH_RECENT` 數量
+3. **依時間排序** — 最終選擇依時間順序排列
 
 ```python
-# Example: MEMORY_FETCH_RECENT = 5, loading for "interactive"
-own = [interactive_1, interactive_2, interactive_3]  # 3 same-source
-others = [heartbeat_1, heartbeat_2, heartbeat_3]     # 3 other-source
+# 範例：MEMORY_FETCH_RECENT = 5，為 "interactive" 載入
+own = [interactive_1, interactive_2, interactive_3]  # 3 筆同來源
+others = [heartbeat_1, heartbeat_2, heartbeat_3]     # 3 筆其他來源
 
-selected = [heartbeat_2, heartbeat_3,  # fill 2 remaining slots
-            interactive_1, interactive_2, interactive_3]  # all 3 own
-# → sorted by created_at
+selected = [heartbeat_2, heartbeat_3,  # 填滿 2 個剩餘名額
+            interactive_1, interactive_2, interactive_3]  # 全部 3 筆同來源
+# → 依 created_at 排序
 ```
 
-### System Message Format
+### 系統訊息格式
 
 ```
-The following memories from previous sessions provide context:
+以下是來自先前工作階段的記憶，提供上下文：
 
-[Memory from interactive, 2025-04-01T10:00:00+00:00]:
-Summary:
-1. What was accomplished: ...
-2. Key facts: ...
+[來自 interactive 的記憶，2025-04-01T10:00:00+00:00]：
+摘要：
+1. 完成了什麼：...
+2. 關鍵事實：...
 
-[Memory from heartbeat, 2025-04-01T11:00:00+00:00]:
-Summary:
-1. What was accomplished: ...
+[來自 heartbeat 的記憶，2025-04-01T11:00:00+00:00]：
+摘要：
+1. 完成了什麼：...
 
-Use these memories as background context. Resume naturally.
+請將這些記憶作為背景上下文。自然地延續對話。
 ```
 
-## Legacy Format Migration
+## 舊格式遷移
 
-The system automatically migrates from older formats:
+系統會自動從舊格式遷移：
 
 ```json
-// Old format (feature_tmp style)
-{"summaries": ["summary text 1", "summary text 2"], "updated_at": "..."}
+// 舊格式（feature_tmp 風格）
+{"summaries": ["摘要文字 1", "摘要文字 2"], "updated_at": "..."}
 
-// Auto-migrated to
-{"version": 1, "entries": [{"id": "...", "summary": "summary text 1", "source": "legacy", ...}], ...}
+// 自動遷移為
+{"version": 1, "entries": [{"id": "...", "summary": "摘要文字 1", "source": "legacy", ...}], ...}
 ```
 
-## Concurrency Safety
+## 並行安全
 
-All memory writes are protected by `asyncio.Lock()`:
+所有記憶寫入受 `asyncio.Lock()` 保護：
 
 ```python
 _memory_lock = asyncio.Lock()
@@ -193,18 +193,18 @@ _memory_lock = asyncio.Lock()
 async def add_memory_entry(summary, source):
     async with _memory_lock:
         memory = load_memory()
-        # ... modify ...
+        # ... 修改 ...
         _save_memory_sync(memory)
 ```
 
-This prevents race conditions when both the interactive session exit and a heartbeat task try to write simultaneously.
+這可防止互動式工作階段結束與心跳任務同時嘗試寫入時產生的競態條件。
 
-## Configuration
+## 設定
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `MEMORY_ENABLED` | `false` | Enable/disable the memory system |
-| `MEMORY_FILE` | `./memory.json` | Path to the memory file |
-| `MEMORY_MAX_ENTRIES` | `50` | Maximum entries before FIFO rotation |
-| `MEMORY_FETCH_RECENT` | `5` | Number of entries to load per session |
-| `MEMORY_SUMMARY_MODEL` | `gpt-5.4-mini` | Model for summarization |
+| 變數 | 預設值 | 說明 |
+|------|--------|------|
+| `MEMORY_ENABLED` | `false` | 啟用/停用記憶系統 |
+| `MEMORY_FILE` | `./memory.json` | 記憶檔案的路徑 |
+| `MEMORY_MAX_ENTRIES` | `50` | FIFO 輪替前的最大條目數 |
+| `MEMORY_FETCH_RECENT` | `5` | 每個工作階段載入的條目數 |
+| `MEMORY_SUMMARY_MODEL` | `gpt-5.4-mini` | 用於摘要的模型 |

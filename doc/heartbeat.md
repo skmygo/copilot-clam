@@ -1,44 +1,44 @@
-# Heartbeat
+# 心跳
 
-## Overview
+## 概述
 
-The heartbeat system runs periodic background tasks using an independent Copilot session. It reads a task checklist from `HEARTBEAT.md` and executes tasks at a configurable interval.
+心跳系統使用獨立的 Copilot 工作階段執行週期性背景任務。它從 `HEARTBEAT.md` 讀取任務清單，並以可設定的間隔執行任務。
 
-## How It Works
+## 運作方式
 
 ```
 ┌───────────────────────────────────┐
 │       heartbeat_loop()            │
 │                                   │
-│  1. Load memory (if enabled)      │
-│  2. Create independent session    │
-│  3. Wait one interval             │
-│  4. Loop:                         │
-│     ├── Read HEARTBEAT.md         │
-│     ├── Send task prompt          │
-│     ├── Track tool usage          │
-│     ├── Classify: work or no-op   │
-│     ├── Save to memory (if work)  │
+│  1. 載入記憶（若啟用）             │
+│  2. 建立獨立工作階段               │
+│  3. 等待一個間隔                   │
+│  4. 迴圈：                        │
+│     ├── 讀取 HEARTBEAT.md         │
+│     ├── 發送任務提示詞             │
+│     ├── 追蹤工具使用               │
+│     ├── 分類：有工作或無操作       │
+│     ├── 儲存至記憶（若有工作）     │
 │     └── Sleep(interval)           │
 └───────────────────────────────────┘
 ```
 
-## HEARTBEAT.md Format
+## HEARTBEAT.md 格式
 
 ```markdown
-# Heartbeat Tasks
+# 心跳任務
 
-## On each run
+## 每次執行
 
-- [ ] Write a joke to `workspace/joke.txt`
-- [ ] Check if `workspace/report.txt` needs updating
+- [ ] 將一則笑話寫入 `workspace/joke.txt`
+- [ ] 檢查 `workspace/report.txt` 是否需要更新
 ```
 
-The file uses a markdown checklist format. The entire content is sent as part of the heartbeat prompt.
+該檔案使用 Markdown 清單格式。全部內容作為心跳提示詞的一部分發送。
 
-## Work Detection
+## 工作偵測
 
-The heartbeat distinguishes between "real work" (tool usage) and "no-op" (nothing to do):
+心跳區分「實際工作」（有工具使用）和「無操作」（無事可做）：
 
 ```python
 tool_used = False
@@ -48,51 +48,51 @@ def _track_tools(event):
     if event.type == SessionEventType.TOOL_EXECUTION_START:
         tool_used = True
 
-# After response:
+# 回應後：
 did_work = tool_used or response.strip() != "HEARTBEAT_OK"
 ```
 
-- If the agent replies with exactly `HEARTBEAT_OK`, it means no action was needed
-- If any tool was executed, or the response is anything else, it counts as real work
-- Only real work is saved to memory
+- 若代理回覆的內容恰好是 `HEARTBEAT_OK`，表示不需要任何動作
+- 若執行了任何工具，或回應為其他內容，則視為實際工作
+- 只有實際工作才會儲存至記憶
 
-## Prompt Design
+## 提示詞設計
 
 ```
-[Heartbeat] The following is your periodic task checklist.
-Check and execute each item.
-- If you did NOT perform any action, reply with 'HEARTBEAT_OK'
-- If you DID perform any action (write/read files, run commands, etc.),
-  report what you did in detail. Do NOT reply HEARTBEAT_OK
+[Heartbeat] 以下是您的週期性任務清單。
+請檢查並執行每個項目。
+- 若您「沒有」執行任何動作，請回覆 'HEARTBEAT_OK'
+- 若您「有」執行任何動作（寫入/讀取檔案、執行指令等），
+  請詳細報告您所做的事。請勿回覆 HEARTBEAT_OK
 
-{HEARTBEAT.md content}
+{HEARTBEAT.md 內容}
 ```
 
-## Crash Recovery
+## 崩潰恢復
 
-The main loop monitors the heartbeat task and auto-restarts on crash:
+主迴圈會監控心跳任務，並在崩潰時自動重啟：
 
 ```python
 if hb_task and hb_task.done():
     exc = hb_task.exception() if not hb_task.cancelled() else None
     if exc:
-        print(f"Heartbeat crashed: {exc}, restarting...")
+        print(f"心跳崩潰：{exc}，正在重啟...")
     hb_task = asyncio.create_task(heartbeat_loop(client, langfuse))
 ```
 
-## Configuration
+## 設定
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `HEARTBEAT_ENABLED` | `false` | Enable/disable heartbeat |
-| `HEARTBEAT_INTERVAL` | `10` | Interval in minutes |
-| `HEARTBEAT_FILE` | `HEARTBEAT.md` | Path to task checklist |
+| 變數 | 預設值 | 說明 |
+|------|--------|------|
+| `HEARTBEAT_ENABLED` | `false` | 啟用/停用心跳 |
+| `HEARTBEAT_INTERVAL` | `10` | 間隔（分鐘） |
+| `HEARTBEAT_FILE` | `HEARTBEAT.md` | 任務清單的路徑 |
 
-## Memory Integration
+## 記憶整合
 
-When both heartbeat and memory are enabled:
-- Heartbeat loads memories at startup (source: `"heartbeat"`)
-- After real work, the result is summarized and saved to memory
-- Interactive sessions can see heartbeat memories and vice versa
+當心跳和記憶同時啟用時：
+- 心跳在啟動時載入記憶（來源：`"heartbeat"`）
+- 實際工作完成後，結果會被摘要並儲存至記憶
+- 互動式工作階段可以看到心跳記憶，反之亦然
 
-This creates a feedback loop where the heartbeat's work history influences future conversations.
+這建立了一個回饋迴圈，心跳的工作歷史會影響未來的對話。

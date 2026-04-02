@@ -1,120 +1,120 @@
-# Langfuse Tracing
+# Langfuse 追蹤
 
-## Overview
+## 概述
 
-The Langfuse tracer provides full observability by mapping Copilot SDK session events to [Langfuse](https://langfuse.com) traces, spans, and generations. Every user message becomes a trace, with tool executions and LLM calls as child spans.
+Langfuse 追蹤器透過將 Copilot SDK 工作階段事件對應至 [Langfuse](https://langfuse.com) 的追蹤、跨度與生成，提供完整的可觀測性。每則使用者訊息成為一筆追蹤，工具執行與 LLM 呼叫作為子跨度。
 
-## Event-to-Trace Mapping
+## 事件到追蹤的對應
 
 ```
-User Message                          Langfuse
+使用者訊息                             Langfuse
 ────────────                          ────────
-USER_MESSAGE               →    Create trace + root span
+USER_MESSAGE               →    建立追蹤 + 根跨度
   │
-  ├── ASSISTANT_TURN_START →      Create turn-N span (child)
+  ├── ASSISTANT_TURN_START →      建立 turn-N 跨度（子項）
   │     │
-  │     ├── ASSISTANT_USAGE →       Buffer model/tokens/cost
+  │     ├── ASSISTANT_USAGE →       緩衝模型/Token/成本
   │     │
-  │     ├── TOOL_EXECUTION_START →  Create tool:name span
-  │     ├── TOOL_EXECUTION_COMPLETE → End tool span
+  │     ├── TOOL_EXECUTION_START →  建立 tool:name 跨度
+  │     ├── TOOL_EXECUTION_COMPLETE → 結束工具跨度
   │     │
-  │     ├── ASSISTANT_USAGE →       Buffer model/tokens/cost
-  │     ├── ASSISTANT_MESSAGE →     Create generation (with output)
+  │     ├── ASSISTANT_USAGE →       緩衝模型/Token/成本
+  │     ├── ASSISTANT_MESSAGE →     建立生成（含輸出）
   │     │
-  │     └── ASSISTANT_TURN_END →  End turn span
+  │     └── ASSISTANT_TURN_END →  結束輪次跨度
   │
-  ├── (more turns if tool use triggers follow-up)
+  ├── （若工具使用觸發後續回應，則有更多輪次）
   │
-  └── SESSION_IDLE           →    End root span (trace complete)
+  └── SESSION_IDLE           →    結束根跨度（追蹤完成）
 
-SESSION_ERROR                →    Create error event
+SESSION_ERROR                →    建立錯誤事件
 ```
 
-## Trace Structure
+## 追蹤結構
 
-For a single user message with one tool call:
+對於一則包含一次工具呼叫的使用者訊息：
 
 ```
-Trace: "User asks about X..." (first 80 chars)
-├── copilot-request (root span)
-│   ├── turn-0 (span)
-│   │   └── llm-call (generation) — model, tokens, cost
-│   ├── tool:bash (span) — input args, success/error
-│   └── turn-1 (span)
-│       └── llm-call (generation) — model, tokens, cost
+Trace: "使用者詢問關於 X..."（前 80 個字元）
+├── copilot-request（根跨度）
+│   ├── turn-0（跨度）
+│   │   └── llm-call（生成）— 模型、Token、成本
+│   ├── tool:bash（跨度）— 輸入參數、成功/錯誤
+│   └── turn-1（跨度）
+│       └── llm-call（生成）— 模型、Token、成本
 ```
 
-## Generation Details
+## 生成詳情
 
-Each LLM call is recorded as a Langfuse generation observation:
+每次 LLM 呼叫記錄為一筆 Langfuse 生成觀測：
 
-| Field | Source |
-|-------|--------|
+| 欄位 | 來源 |
+|------|------|
 | `name` | `"llm-call"` |
 | `model` | `event.data.model` |
-| `output` | `event.data.content` (from ASSISTANT_MESSAGE) |
+| `output` | `event.data.content`（來自 ASSISTANT_MESSAGE） |
 | `usage.input` | `event.data.input_tokens` |
 | `usage.output` | `event.data.output_tokens` |
 | `metadata.duration_ms` | `event.data.duration` |
 | `metadata.cache_read_tokens` | `event.data.cache_read_tokens` |
 | `metadata.cost` | `event.data.cost` |
 
-### Usage Buffering
+### 用量緩衝
 
-The `ASSISTANT_USAGE` event arrives **before** the corresponding `ASSISTANT_MESSAGE`. The tracer buffers usage data and flushes it when:
+`ASSISTANT_USAGE` 事件在對應的 `ASSISTANT_MESSAGE` **之前**到達。追蹤器會緩衝用量資料，並在以下情況刷新：
 
-1. **A message arrives** → generation created with output text
-2. **Another usage event arrives** → previous usage flushed without output (tool-only turn)
-3. **Turn ends** → any remaining usage flushed
+1. **訊息到達時** → 建立含輸出文字的生成
+2. **另一個用量事件到達時** → 前一筆用量不含輸出刷新（僅工具的輪次）
+3. **輪次結束時** → 刷新所有剩餘用量
 
-This handles the case where an LLM call triggers a tool (usage → tool → usage → message).
+這處理了 LLM 呼叫觸發工具的情況（用量 → 工具 → 用量 → 訊息）。
 
-## Tool Span Details
+## 工具跨度詳情
 
-| Field | Source |
-|-------|--------|
+| 欄位 | 來源 |
+|------|------|
 | `name` | `"tool:{tool_name}"` |
 | `input` | `event.data.arguments` |
 | `output.success` | `event.data.success` |
-| `status_message` | `event.data.error` (on failure) |
-| `level` | `"ERROR"` (on failure) |
+| `status_message` | `event.data.error`（失敗時） |
+| `level` | `"ERROR"`（失敗時） |
 
-## Session Tracking
+## 工作階段追蹤
 
-Each trace includes:
+每筆追蹤包含：
 
-| Field | Description |
-|-------|-------------|
-| `session_id` | Copilot session ID (groups traces from the same conversation) |
-| `user_id` | `"anonymous"` for interactive, `"heartbeat"` for background tasks |
-| `trace_id` | Auto-generated unique ID per user message |
+| 欄位 | 說明 |
+|------|------|
+| `session_id` | Copilot 工作階段 ID（將同一對話的追蹤分組） |
+| `user_id` | 互動式為 `"anonymous"`，背景任務為 `"heartbeat"` |
+| `trace_id` | 每則使用者訊息自動產生的唯一 ID |
 
-## Multiple Tracers
+## 多追蹤器
 
-copilot-clam creates separate tracers for each session:
+copilot-clam 為每個工作階段建立獨立的追蹤器：
 
-| Session | User ID | Purpose |
-|---------|---------|---------|
-| Interactive | `"anonymous"` | Main conversation traces |
-| Heartbeat | `"heartbeat"` | Background task traces |
+| 工作階段 | User ID | 用途 |
+|----------|---------|------|
+| 互動式 | `"anonymous"` | 主對話追蹤 |
+| 心跳 | `"heartbeat"` | 背景任務追蹤 |
 
-Memory summarization sessions do not have a tracer (lightweight, internal operation).
+記憶摘要工作階段不設追蹤器（屬於輕量的內部操作）。
 
-## Configuration
+## 設定
 
-| Variable | Description |
-|----------|-------------|
-| `LANGFUSE_HOST` | Langfuse server URL (e.g., `https://cloud.langfuse.com`) |
-| `LANGFUSE_PUBLIC_KEY` | Langfuse public API key |
-| `LANGFUSE_SECRET_KEY` | Langfuse secret API key |
+| 變數 | 說明 |
+|------|------|
+| `LANGFUSE_HOST` | Langfuse 伺服器 URL（例如 `https://cloud.langfuse.com`） |
+| `LANGFUSE_PUBLIC_KEY` | Langfuse 公開 API 金鑰 |
+| `LANGFUSE_SECRET_KEY` | Langfuse 密鑰 API 金鑰 |
 
-## Viewing Traces
+## 查看追蹤
 
-After running copilot-clam:
+執行 copilot-clam 後：
 
-1. Open your Langfuse dashboard
-2. Navigate to **Traces**
-3. Filter by session ID or user ID
-4. Click a trace to see the span hierarchy, token usage, and cost breakdown
+1. 開啟您的 Langfuse 儀表板
+2. 前往 **Traces**
+3. 依工作階段 ID 或使用者 ID 篩選
+4. 點擊追蹤以查看跨度層級、Token 用量與成本明細
 
-Each trace name shows the first 80 characters of the user's message for easy identification.
+每筆追蹤名稱顯示使用者訊息的前 80 個字元，方便快速辨識。

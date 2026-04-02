@@ -20,8 +20,10 @@ async def heartbeat_loop(client, langfuse):
     hb_session, hb_sid = await create_new_session(
         client, hb_waiter, session_id="heartbeat", system_message=system_message,
     )
-    hb_tracer = LangfuseTracer(langfuse, session_id=hb_sid, user_id="heartbeat")
-    hb_session.on(hb_tracer.handle_event)
+    hb_tracer = None
+    if langfuse:
+        hb_tracer = LangfuseTracer(langfuse, session_id=hb_sid, user_id="heartbeat")
+        hb_session.on(hb_tracer.handle_event)
 
     await asyncio.sleep(HEARTBEAT_INTERVAL)  # Wait one cycle before first run
     while True:

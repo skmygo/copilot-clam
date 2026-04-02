@@ -1,48 +1,48 @@
-# Architecture
+# 架構
 
-## Overview
+## 概述
 
-copilot-clam is an interactive AI agent framework built on the [GitHub Copilot SDK](https://github.com/github/copilot-sdk). It wraps the Copilot CLI via JSON-RPC, providing a production-ready agent with memory, background tasks, security, and observability.
+copilot-clam 是一個基於 [GitHub Copilot SDK](https://github.com/github/copilot-sdk) 建構的互動式 AI 代理框架。它透過 JSON-RPC 封裝 Copilot CLI，提供一個具備記憶、背景任務、安全機制與可觀測性的生產就緒代理。
 
-## System Architecture
+## 系統架構
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                         copilot-clam                            │
 │                                                                 │
 │  ┌─────────────────────────────────────────────────────────┐   │
-│  │                    main.py (CLI)                         │   │
-│  │  - Interactive input loop                                │   │
-│  │  - Conversation log collection                           │   │
-│  │  - Graceful shutdown                                     │   │
+│  │                    main.py（CLI）                        │   │
+│  │  - 互動式輸入迴圈                                        │   │
+│  │  - 對話日誌收集                                          │   │
+│  │  - 優雅關閉                                              │   │
 │  └──────────────┬──────────────────────────────┬───────────┘   │
 │                 │                              │               │
 │     ┌───────────▼───────────┐    ┌────────────▼────────────┐  │
 │     │   session_manager.py  │    │     heartbeat.py         │  │
 │     │                       │    │                          │  │
-│     │  ResponseWaiter       │    │  Independent session     │  │
-│     │  create_new_session   │    │  Reads HEARTBEAT.md      │  │
-│     │  resume_or_create     │    │  Periodic execution      │  │
-│     │  send_with_retry      │    │  Tool usage tracking     │  │
+│     │  ResponseWaiter       │    │  獨立工作階段             │  │
+│     │  create_new_session   │    │  讀取 HEARTBEAT.md       │  │
+│     │  resume_or_create     │    │  週期性執行               │  │
+│     │  send_with_retry      │    │  工具使用追蹤             │  │
 │     └───────────┬───────────┘    └────────────┬────────────┘  │
 │                 │                              │               │
 │     ┌───────────▼──────────────────────────────▼───────────┐  │
 │     │                    memory.py                          │  │
 │     │                                                       │  │
-│     │  Compact prompt summarization                         │  │
-│     │  Structured 4-section summaries                       │  │
-│     │  Independent session + lightweight model              │  │
-│     │  FIFO rotation (max entries)                          │  │
-│     │  Priority-based loading (same-source first)           │  │
+│     │  精簡提示詞摘要                                        │  │
+│     │  結構化 4 區段摘要                                     │  │
+│     │  獨立工作階段 + 輕量模型                                │  │
+│     │  FIFO 輪替（最大條目數）                                │  │
+│     │  優先載入（同來源優先）                                  │  │
 │     └───────────────────────┬───────────────────────────────┘  │
 │                             │                                   │
 │  ┌──────────┐  ┌───────────▼────────────┐  ┌────────────────┐ │
 │  │sandbox.py│  │  GitHub Copilot SDK     │  │langfuse_tracer │ │
-│  │          │  │  (CopilotClient)        │  │  .py           │ │
-│  │ Path     │  │                         │  │                │ │
-│  │ checks   │──│  create_session()       │──│ Traces, spans  │ │
-│  │ Command  │  │  resume_session()       │  │ Token tracking │ │
-│  │ blocking │  │  send() / send_and_wait │  │ Cost tracking  │ │
+│  │          │  │  （CopilotClient）      │  │  .py           │ │
+│  │ 路徑     │  │                         │  │                │ │
+│  │ 檢查     │──│  create_session()       │──│ 追蹤、跨度     │ │
+│  │ 指令     │  │  resume_session()       │  │ Token 追蹤     │ │
+│  │ 封鎖     │  │  send() / send_and_wait │  │ 成本追蹤       │ │
 │  └──────────┘  └───────────┬────────────┘  └────────────────┘ │
 │                             │                                   │
 └─────────────────────────────┼───────────────────────────────────┘
@@ -50,60 +50,60 @@ copilot-clam is an interactive AI agent framework built on the [GitHub Copilot S
                               ▼
                       GitHub Copilot CLI
                          ↕ JSON-RPC
-                      Model Provider
-                  (GitHub / OpenAI / Anthropic / Azure / Ollama)
+                      模型供應商
+                  （GitHub / OpenAI / Anthropic / Azure / Ollama）
 ```
 
-## Module Responsibilities
+## 模組職責
 
-### `main.py` — CLI Entry Point
-- Initializes Langfuse client and Copilot SDK client
-- Creates the interactive session with optional memory loading
-- Runs the conversation loop (input → send → display)
-- Starts heartbeat background task if enabled
-- On exit: summarizes conversation to memory, flushes traces, cleans up
+### `main.py` — CLI 進入點
+- 初始化 Langfuse 客戶端與 Copilot SDK 客戶端
+- 建立互動式工作階段，可選擇性載入記憶
+- 執行對話迴圈（輸入 → 發送 → 顯示）
+- 若啟用則啟動心跳背景任務
+- 結束時：將對話摘要存入記憶、刷新追蹤資料、清理資源
 
-### `config.py` — Configuration
-- Loads `.env` from project root via `python-dotenv`
-- Exports typed constants for all subsystems
-- Conditionally configures sandbox hooks when `SANDBOX_ENABLED=true`
+### `config.py` — 設定
+- 透過 `python-dotenv` 從專案根目錄載入 `.env`
+- 匯出所有子系統的型別化常數
+- 當 `SANDBOX_ENABLED=true` 時條件式設定沙箱攔截鉤子
 
-### `session_manager.py` — Session Lifecycle
-- `ResponseWaiter` — event-driven response collection (no timeout)
-- `create_new_session()` — creates session with UUID, registers handlers
-- `resume_or_create_session()` — attempts resume, falls back to new session
-- `send_with_retry()` — retry loop with automatic session recovery
+### `session_manager.py` — 工作階段生命週期
+- `ResponseWaiter` — 事件驅動的回應收集（無逾時限制）
+- `create_new_session()` — 建立含 UUID 的工作階段，註冊處理器
+- `resume_or_create_session()` — 嘗試恢復工作階段，失敗則建立新的
+- `send_with_retry()` — 含自動工作階段恢復的重試迴圈
 
-### `memory.py` — Structured Memory
-- Compact prompt design (inspired by Claude Code's `prompt.ts`)
-- Independent session with lightweight model for summarization
-- Versioned JSON storage with legacy format migration
-- Priority-based loading: same-source entries first
-- Thread-safe via `asyncio.Lock`
+### `memory.py` — 結構化記憶
+- 精簡提示詞設計（靈感來自 Claude Code 的 `prompt.ts`）
+- 使用輕量模型的獨立工作階段進行摘要
+- 版本化 JSON 儲存，支援舊格式遷移
+- 優先載入：同來源條目優先
+- 透過 `asyncio.Lock` 實現執行緒安全
 
-### `heartbeat.py` — Background Tasks
-- Runs on a configurable interval in a separate asyncio task
-- Reads `HEARTBEAT.md` for task checklist
-- Uses independent Copilot session
-- Tracks tool usage to distinguish real work from no-ops
-- Optionally saves work summaries to memory
+### `heartbeat.py` — 背景任務
+- 在獨立的 asyncio 任務中以可設定的間隔執行
+- 讀取 `HEARTBEAT.md` 的任務清單
+- 使用獨立的 Copilot 工作階段
+- 追蹤工具使用以區分實際工作與無操作
+- 可選擇性將工作摘要儲存至記憶
 
-### `langfuse_tracer.py` — Observability
-- Maps Copilot SDK events to Langfuse traces and spans
-- One user message = one trace
-- Tracks: model, input/output tokens, cost, tool executions, errors
+### `langfuse_tracer.py` — 可觀測性
+- 將 Copilot SDK 事件對應至 Langfuse 追蹤與跨度
+- 一則使用者訊息 = 一筆追蹤
+- 追蹤：模型、輸入/輸出 Token、成本、工具執行、錯誤
 
-### `sandbox.py` — Security
-- `on_pre_tool_use` hook enforcing path boundaries
-- Read access: unrestricted
-- Write/edit access: restricted to sandbox directory
-- Shell access: blocked for dangerous command patterns
+### `sandbox.py` — 安全機制
+- `on_pre_tool_use` 攔截鉤子，強制執行路徑邊界
+- 讀取權限：不受限制
+- 寫入/編輯權限：僅限沙箱目錄
+- Shell 存取：封鎖危險指令模式
 
-## Data Flow
+## 資料流
 
-### Interactive Conversation
+### 互動式對話
 ```
-User Input
+使用者輸入
     │
     ▼
 send_with_retry()
@@ -111,64 +111,64 @@ send_with_retry()
     ├── session.send(prompt)
     │       │
     │       ▼
-    │   Copilot CLI → Model → Response events
+    │   Copilot CLI → 模型 → 回應事件
     │       │
-    │       ├── USER_MESSAGE        → Langfuse: create trace
-    │       ├── ASSISTANT_TURN_START → Langfuse: turn span
-    │       ├── ASSISTANT_USAGE     → Langfuse: buffer tokens/cost
-    │       ├── TOOL_EXECUTION_*    → Langfuse: tool span + Sandbox: check
-    │       ├── ASSISTANT_MESSAGE   → Langfuse: generation + ResponseWaiter: capture
-    │       └── SESSION_IDLE        → Langfuse: end trace + ResponseWaiter: signal
+    │       ├── USER_MESSAGE        → Langfuse：建立追蹤
+    │       ├── ASSISTANT_TURN_START → Langfuse：輪次跨度
+    │       ├── ASSISTANT_USAGE     → Langfuse：緩衝 Token/成本
+    │       ├── TOOL_EXECUTION_*    → Langfuse：工具跨度 + 沙箱：檢查
+    │       ├── ASSISTANT_MESSAGE   → Langfuse：生成 + ResponseWaiter：擷取
+    │       └── SESSION_IDLE        → Langfuse：結束追蹤 + ResponseWaiter：發訊號
     │
     ▼
-Display response to user
+顯示回應給使用者
     │
     ▼
-Append to conversation_log (if memory enabled)
+附加至 conversation_log（若記憶已啟用）
 ```
 
-### Memory Summarization (on exit)
+### 記憶摘要（結束時）
 ```
 conversation_log
     │
     ▼
 summarize_conversation()
     │
-    ├── Build compact prompt (transcript + instructions)
-    ├── Create independent session (lightweight model)
-    ├── Send prompt (non-blocking)
-    ├── Wait for ASSISTANT_MESSAGE + SESSION_IDLE
+    ├── 建構精簡提示詞（對話記錄 + 指示）
+    ├── 建立獨立工作階段（輕量模型）
+    ├── 發送提示詞（非阻塞式）
+    ├── 等待 ASSISTANT_MESSAGE + SESSION_IDLE
     │
     ▼
 format_compact_summary()
     │
-    ├── Strip <analysis> blocks
-    ├── Extract <summary> content
-    ├── Clean whitespace
+    ├── 移除 <analysis> 區塊
+    ├── 提取 <summary> 內容
+    ├── 清理空白字元
     │
     ▼
 add_memory_entry()
     │
-    ├── Load memory.json (under lock)
-    ├── Append entry
-    ├── FIFO rotate if over max
-    └── Atomic write (tmp → rename)
+    ├── 載入 memory.json（加鎖）
+    ├── 附加條目
+    ├── 若超過上限則 FIFO 輪替
+    └── 原子寫入（tmp → rename）
 ```
 
-## Concurrency Model
+## 並行模型
 
-copilot-clam uses **asyncio** for concurrency:
+copilot-clam 使用 **asyncio** 進行並行處理：
 
-- **Main conversation loop** runs in the main task, using `asyncio.to_thread(input)` for non-blocking user input
-- **Heartbeat** runs as an independent `asyncio.Task`, with its own session
-- **Memory summarization** uses an independent session that does not block the main conversation
-- **Memory file I/O** is protected by `asyncio.Lock` to prevent concurrent read-write corruption
+- **主對話迴圈**在主任務中執行，使用 `asyncio.to_thread(input)` 實現非阻塞式使用者輸入
+- **心跳**作為獨立的 `asyncio.Task` 執行，擁有自己的工作階段
+- **記憶摘要**使用獨立工作階段，不會阻塞主對話
+- **記憶檔案 I/O** 受 `asyncio.Lock` 保護，防止並行讀寫損毀
 
-## Extension Points
+## 擴展點
 
-1. **Custom tools** — Add tools via the Copilot SDK's `tools` parameter in `SESSION_CONFIG`
-2. **Custom agents** — Define specialized sub-agents via `custom_agents` in session config
-3. **MCP servers** — Integrate external MCP servers via `mcp_servers` in session config
-4. **Skills** — Add skill directories to `.claude/skills/` (auto-discovered)
-5. **Hooks** — Extend `sandbox.py` or add new hooks (post-tool, prompt enrichment, etc.)
-6. **BYOK** — Use any model provider by adding a `provider` config to `SESSION_CONFIG`
+1. **自定義工具** — 透過 Copilot SDK 的 `SESSION_CONFIG` 中的 `tools` 參數新增工具
+2. **自定義代理** — 透過工作階段設定中的 `custom_agents` 定義專門的子代理
+3. **MCP 伺服器** — 透過工作階段設定中的 `mcp_servers` 整合外部 MCP 伺服器
+4. **技能** — 將技能目錄新增至 `.claude/skills/`（自動發現）
+5. **攔截鉤子** — 擴展 `sandbox.py` 或新增鉤子（工具後處理、提示詞增強等）
+6. **BYOK** — 在 `SESSION_CONFIG` 中新增 `provider` 設定以使用任何模型供應商

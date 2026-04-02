@@ -1,7 +1,7 @@
 [project]
 name = "copilot-clam"
 version = "0.1.0"
-description = "An interactive AI agent framework powered by GitHub Copilot SDK — with structured memory, background heartbeat tasks, sandbox security, and Langfuse tracing."
+description = "基於 GitHub Copilot SDK 的互動式 AI 代理框架 — 具備結構化記憶、背景心跳任務、沙箱安全機制與 Langfuse 追蹤功能。"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"

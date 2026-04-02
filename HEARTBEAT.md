@@ -1,5 +1,5 @@
-# Heartbeat Tasks
+# 心跳任務
 
-## On each run
+## 每次執行
 
-- [ ] Write a joke to `workspace/joke.txt`
+- [ ] 新增一則笑話寫入 `workspace/joke.txt`
