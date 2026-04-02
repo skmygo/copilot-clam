@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+wheels/
+*.egg-info/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Secrets
+.env
+
+# Memory data (runtime-generated)
+memory.json
+memory.json.tmp
+memory.json.bak
+
+# Workspace runtime artifacts
+workspace/node_modules/
+workspace/slides_preview/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Lock file (optional — uncomment to track)
+# uv.lock
